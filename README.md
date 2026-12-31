@@ -8,7 +8,7 @@ A local HTML composer lets you enter your message once, override the copy for ea
 
 Requires Python 3.13+; no runtime packages. Node.js 22+ is only needed for the composer tests.
 
-1. Open `composer.html` in your browser (double-click it). Edit the common text, select destinations, review variants and download `manifest.json`.
+1. Open `composer.html` in your browser (double-click it). Edit the common text, select destinations, review variants and download `manifest.json`. The composer catches common invalid account IDs, campaign IDs, origins and export sizes before download; the CLI remains authoritative.
 2. From this repository, try the bundled synthetic manifest:
 
 ```sh

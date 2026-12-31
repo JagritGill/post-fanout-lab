@@ -20,7 +20,7 @@ small{display:block;color:var(--muted)}.badge{display:inline-block;border:1px so
 <p>Compose a shared text post and edit platform-specific variants. This page is completely offline. It never signs in, sends posts, or stores credentials.</p>
 <form id="composer">
 <section class="panel"><h2>1 · Compose</h2>
-<label for="campaign">Campaign ID (unique per intended publishing action)</label><input id="campaign" value="my-launch" pattern="[A-Za-z0-9_-]{1,80}" required>
+<label for="campaign">Campaign ID (unique per intended publishing action)</label><input id="campaign" value="my-launch" pattern="[A-Za-z0-9_\-]{1,80}" required>
 <label for="shared">Shared post</label><textarea id="shared" required>A small new tool helps developers test multi-network deliveries.</textarea>
 </section>
 <section class="panel"><h2>2 · Select destinations and preview variants</h2>
@@ -46,6 +46,21 @@ python3 post_fanout.py simulate manifest.json --lose-response bluesky</pre>
 const $=id=>document.getElementById(id);
 const targets=[{prefix:"m",label:"mastodon",platform:"mastodon",max:500},{prefix:"b",label:"bluesky",platform:"bluesky",max:300}];
 function textFor(t){return $(t.prefix+"-text").value || $("shared").value;}
+function validUnicode(text){
+  for(const char of text){
+    const code=char.codePointAt(0);
+    if(code>=0xd800 && code<=0xdfff)return false;
+  }
+  return true;
+}
+function meaningful(text){
+  // Python str.strip also recognizes U+001C–001F and U+0085.
+  return text.replace(/[\u001c-\u001f\u0085]/g,"").trim().length>0;
+}
+function validOrigin(value){
+  // Conservative subset of the Python manifest parser's HTTPS origins.
+  return /^https:\/\/[A-Za-z0-9.-]+(?::443)?\/?$/.test(value);
+}
 function refresh(){
   for(const t of targets){
     const text=textFor(t), enabled=$(t.prefix+"-on").checked;
@@ -57,17 +72,36 @@ $("composer").addEventListener("input",refresh);
 $("composer").addEventListener("submit",event=>{
   event.preventDefault();
   const selected=targets.filter(t=>$(t.prefix+"-on").checked), shared=$("shared").value;
-  if(!shared.trim() || !selected.length){$("status").textContent="Enter shared text and select at least one destination.";return;}
+  const campaign=$("campaign").value;
+  if(!campaign || campaign.length>80 || /[^A-Za-z0-9_-]/.test(campaign)){
+    $("status").textContent="Campaign ID must be 1–80 letters, numbers, underscores or hyphens.";return;
+  }
+  if(!meaningful(shared) || !selected.length){$("status").textContent="Enter shared text and select at least one destination.";return;}
+  if(!validUnicode(shared)){$("status").textContent="Shared text must be valid Unicode.";return;}
   const rows=[];
   for(const t of selected){
     const text=textFor(t), account=$(t.prefix+"-account").value.trim(), base_url=$(t.prefix+"-origin").value.trim();
-    if(!text.trim() || Array.from(text).length>t.max || new TextEncoder().encode(text).length>3000 || !account || !base_url){
-      $("status").textContent="Check "+t.label+" text budget and account fields.";return;
+    if(!validUnicode(text)){$("status").textContent=t.label+" text must be valid Unicode.";return;}
+    if(!meaningful(text) || Array.from(text).length>t.max || new TextEncoder().encode(text).length>3000){
+      $("status").textContent="Check "+t.label+" text budget.";return;
+    }
+    if(t.platform==="mastodon" && !/^[0-9]{1,40}$/.test(account)){
+      $("status").textContent="Mastodon: use a numeric account ID, not a handle.";return;
+    }
+    if(t.platform==="bluesky" && !/^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/.test(account)){
+      $("status").textContent="Bluesky: use an account DID (did:...), not a handle.";return;
+    }
+    if(!validOrigin(base_url)){
+      $("status").textContent=t.label+": use a trusted HTTPS origin without credentials, path, query or custom port.";return;
     }
     rows.push({label:t.label,platform:t.platform,account,base_url,text});
   }
-  const manifest={campaign:$("campaign").value,created_at:new Date().toISOString().replace(/\.\d{3}Z$/,"Z"),text:shared,targets:rows};
-  const url=URL.createObjectURL(new Blob([JSON.stringify(manifest,null,2)+"\n"],{type:"application/json"}));
+  const manifest={campaign,created_at:new Date().toISOString().replace(/\.\d{3}Z$/,"Z"),text:shared,targets:rows};
+  const encoded=JSON.stringify(manifest,null,2)+"\n";
+  if(new TextEncoder().encode(encoded).length>131072){
+    $("status").textContent="Manifest exceeds the CLI’s 128 KiB limit.";return;
+  }
+  const url=URL.createObjectURL(new Blob([encoded],{type:"application/json"}));
   const a=document.createElement("a");a.href=url;a.download="manifest.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   $("status").textContent="Manifest downloaded. Nothing was published.";
 });

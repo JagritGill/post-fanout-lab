@@ -71,3 +71,44 @@ test('exported manifest works through Python CLI preview and fake publish replay
     assert.equal(replay.first[0].state,'unknown');
   } finally {rmSync(dir,{recursive:true,force:true});}
 });
+
+test('invalid account, origin, campaign and Unicode do not export',()=>{
+  const invalid=[
+    ['m-account','@demo',/numeric account ID/],
+    ['b-account','@demo',/DID/],
+    ['m-origin','http://mastodon.example',/HTTPS origin/],
+    ['b-origin','https://bluesky.example/path',/HTTPS origin/],
+    ['campaign','bad campaign',/Campaign ID/],
+    ['shared','\ud800',/valid Unicode/],
+    ['m-text','\ud800',/valid Unicode/],
+    ['shared','\u0085',/Enter shared text/],
+    ['m-text','\u001c',/text budget/],
+    ['campaign','bad\n',/Campaign ID/],
+    ['b-origin','https://user:secret@bluesky.example',/HTTPS origin/],
+    ['m-account','1'.repeat(41),/numeric account ID/],
+  ];
+  for(const [field,value,error] of invalid){
+    const {events,els,captures}=boot();
+    els[field].value=value;
+    events.submit({preventDefault(){}});
+    assert.equal(captures.length,0,field+' must not download');
+    assert.match(els.status.textContent,error);
+  }
+});
+
+test('campaign pattern compiles with native HTML v-mode and allows hyphens',()=>{
+  const pattern=html.match(/id="campaign"[^>]*pattern="([^"]+)"/)[1];
+  const re=new RegExp('^(?:'+pattern+')$','v');
+  assert.equal(re.test('my-launch'),true);
+  assert.equal(re.test('bad campaign'),false);
+});
+
+test('oversized shared text cannot bypass overall manifest limit with overrides',()=>{
+  const {events,els,captures}=boot();
+  els.shared.value='x'.repeat(131072);
+  els['m-text'].value='short';
+  els['b-text'].value='short';
+  events.submit({preventDefault(){}});
+  assert.equal(captures.length,0);
+  assert.match(els.status.textContent,/128 KiB/);
+});
