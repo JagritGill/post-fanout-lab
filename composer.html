@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Post Fanout Lab | Composer</title>
+<style>
+:root{color-scheme:light dark;--ink:#17263b;--muted:#52657c;--paper:#fff;--base:#eef3f7;--line:#cdd9e4;--accent:#145a75}
+@media(prefers-color-scheme:dark){:root{--ink:#ecf3fa;--muted:#b6cbdb;--paper:#152739;--base:#0c1928;--line:#40566b;--accent:#83d0ed}}
+*{box-sizing:border-box}body{margin:0;background:var(--base);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+main{max-width:960px;margin:36px auto;padding:0 20px 40px}h1{margin:0;font-size:clamp(1.9rem,4vw,3rem);line-height:1.1;letter-spacing:-.045em}h2{font-size:1.15rem;margin:0 0 12px}
+.eyebrow{font-size:.8rem;letter-spacing:.12em;font-weight:700;color:var(--accent);text-transform:uppercase}
+p{color:var(--muted)}.panel{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:24px;margin-top:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
+label{display:block;font-weight:600;margin-top:12px}input:not([type=checkbox]),textarea{width:100%;font:inherit;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--base);color:var(--ink)}textarea{resize:vertical;min-height:110px}
+fieldset{border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}legend{font-weight:700}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--base);border-radius:8px;padding:12px;color:var(--ink)}
+button{font:inherit;font-weight:700;padding:10px 16px;border:1px solid var(--accent);border-radius:8px;background:var(--accent);color:var(--paper);cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+small{display:block;color:var(--muted)}.badge{display:inline-block;border:1px solid var(--accent);color:var(--accent);border-radius:999px;padding:2px 10px;font-size:.8rem;font-weight:700}
+</style></head>
+<body><main>
+<p class="eyebrow">Post Fanout Lab · Local composer</p><h1>One idea. Two destinations.</h1>
+<p>Compose a shared text post and edit platform-specific variants. This page is completely offline. It never signs in, sends posts, or stores credentials.</p>
+<form id="composer">
+<section class="panel"><h2>1 · Compose</h2>
+<label for="campaign">Campaign ID (unique per intended publishing action)</label><input id="campaign" value="my-launch" pattern="[A-Za-z0-9_-]{1,80}" required>
+<label for="shared">Shared post</label><textarea id="shared" required>A small new tool helps developers test multi-network deliveries.</textarea>
+</section>
+<section class="panel"><h2>2 · Select destinations and preview variants</h2>
+<p>Example account IDs and origins are placeholders. Replace them only when you are configuring your own account for a future live run.</p>
+<div class="grid">
+<fieldset><legend>Mastodon</legend><label><input type="checkbox" id="m-on" checked> Include destination</label>
+<label for="m-account">Account ID</label><input id="m-account" value="123456" inputmode="numeric">
+<label for="m-origin">Instance origin</label><input id="m-origin" value="https://mastodon.example">
+<label for="m-text">Override (leave empty to use shared text)</label><textarea id="m-text"></textarea><small id="m-count"></small><pre id="m-preview"></pre></fieldset>
+<fieldset><legend>Bluesky</legend><label><input type="checkbox" id="b-on" checked> Include destination</label>
+<label for="b-account">Account DID</label><input id="b-account" value="did:plc:syntheticexample">
+<label for="b-origin">Personal data server origin</label><input id="b-origin" value="https://bluesky.example">
+<label for="b-text">Override (leave empty to use shared text)</label><textarea id="b-text"></textarea><small id="b-count"></small><pre id="b-preview"></pre></fieldset>
+</div></section>
+<section class="panel"><h2>3 · Save and test</h2><span class="badge">No network calls</span>
+<p>Download the manifest. Run the CLI preview to verify the exact digest, then simulate a failed response without contacting either platform. Live publication requires separate explicit approval.</p>
+<button type="submit">Download manifest</button><p id="status" role="status"></p>
+<pre>python3 post_fanout.py preview manifest.json
+python3 post_fanout.py simulate manifest.json --lose-response bluesky</pre>
+</section></form></main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const targets=[{prefix:"m",label:"mastodon",platform:"mastodon",max:500},{prefix:"b",label:"bluesky",platform:"bluesky",max:300}];
+function textFor(t){return $(t.prefix+"-text").value || $("shared").value;}
+function refresh(){
+  for(const t of targets){
+    const text=textFor(t), enabled=$(t.prefix+"-on").checked;
+    $(t.prefix+"-preview").textContent=enabled?text:"Not selected";
+    $(t.prefix+"-count").textContent=enabled?Array.from(text).length+" / "+t.max+" conservative code-point budget":"Excluded";
+  }
+}
+$("composer").addEventListener("input",refresh);
+$("composer").addEventListener("submit",event=>{
+  event.preventDefault();
+  const selected=targets.filter(t=>$(t.prefix+"-on").checked), shared=$("shared").value;
+  if(!shared.trim() || !selected.length){$("status").textContent="Enter shared text and select at least one destination.";return;}
+  const rows=[];
+  for(const t of selected){
+    const text=textFor(t), account=$(t.prefix+"-account").value.trim(), base_url=$(t.prefix+"-origin").value.trim();
+    if(!text.trim() || Array.from(text).length>t.max || new TextEncoder().encode(text).length>3000 || !account || !base_url){
+      $("status").textContent="Check "+t.label+" text budget and account fields.";return;
+    }
+    rows.push({label:t.label,platform:t.platform,account,base_url,text});
+  }
+  const manifest={campaign:$("campaign").value,created_at:new Date().toISOString().replace(/\.\d{3}Z$/,"Z"),text:shared,targets:rows};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(manifest,null,2)+"\n"],{type:"application/json"}));
+  const a=document.createElement("a");a.href=url;a.download="manifest.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  $("status").textContent="Manifest downloaded. Nothing was published.";
+});
+refresh();
+</script></body></html>
